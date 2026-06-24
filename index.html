@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SmartTraffic Navigator</title>
+    
+    <!-- Load Tailwind CSS for modern UI styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Load Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    
+    <!-- Load Leaflet CSS & JS (Mapping Library) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <!-- Load Leaflet Routing Machine CSS & JS (For calculating roads/routes) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.css" />
+    <script src="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.js"></script>
+
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: 'Inter', system-ui, sans-serif;
+            overflow: hidden;
+            background-color: #f8fafc;
+        }
+
+        /* Make the map fill the screen */
+        #map {
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* Glassmorphism UI Panel */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.9);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Hide the default Leaflet Routing control panel */
+        .leaflet-routing-container {
+            display: none !important;
+        }
+
+        /* Pulsating animation for traffic hotspots */
+        .traffic-pulse {
+            animation: pulse-red 2s infinite;
+        }
+
+        @keyframes pulse-red {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 15px rgba(239, 68, 68, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        /* Custom marker styles */
+        .custom-marker {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            color: white;
+            font-size: 20px;
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.2);
+        }
+        .start-marker { background-color: #3b82f6; border: 3px solid white; }
+        .end-marker { background-color: #10b981; border: 3px solid white; }
+    </style>
+</head>
+<body>
+
+    <!-- Floating UI Panel -->
+    <div class="absolute top-4 left-4 z-[1000] w-[90%] max-w-sm glass-panel rounded-2xl p-5 flex flex-col gap-4">
+        
+        <!-- Header -->
+        <div class="flex items-center gap-3 border-b border-slate-200 pb-3">
+            <div class="w-10 h-10 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg">
+                <i class="ph-bold ph-navigation-arrow text-xl"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-slate-800 text-lg leading-tight">SmartRoute</h1>
+                <p class="text-xs text-slate-500 font-medium">Live Traffic & Detours</p>
+            </div>
+        </div>
+
+        <!-- Search Panel -->
+        <div id="search-panel" class="bg-white/60 rounded-xl p-3 border border-slate-200 transition-colors duration-300">
+            <div class="flex flex-col gap-2">
+                <div class="flex items-center gap-2">
+                    <i class="ph-fill ph-record text-blue-500 text-lg"></i>
+                    <input type="text" id="start-input" placeholder="Start (e.g. Solapur)" class="w-full bg-white px-3 py-2 rounded-lg text-sm outline-none border border-slate-200 focus:border-blue-500 transition-colors shadow-sm text-slate-700">
+                </div>
+                <div class="w-0.5 h-3 bg-slate-300 ml-2.5 my-[-4px]"></div>
+                <div class="flex items-center gap-2">
+                    <i class="ph-fill ph-map-pin text-red-500 text-lg"></i>
+                    <input type="text" id="end-input" placeholder="Destination (e.g. Pune)" class="w-full bg-white px-3 py-2 rounded-lg text-sm outline-none border border-slate-200 focus:border-red-500 transition-colors shadow-sm text-slate-700">
+                </div>
+                <button id="btn-search" class="mt-2 w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-semibold transition-colors shadow-md flex items-center justify-center gap-2">
+                    <i class="ph-bold ph-magnifying-glass"></i> Find Route
+                </button>
+            </div>
+            <p class="text-[10px] text-slate-500 mt-2 text-center">Or click directly on the map to set points</p>
+        </div>
+
+        <!-- Route Details (Hidden by default) -->
+        <div id="route-details" class="hidden flex-col gap-3">
+            <div id="standard-route-info" class="flex items-center justify-between p-3 bg-red-50 rounded-lg border border-red-100">
+                <div class="flex items-center gap-2">
+                    <i class="ph-fill ph-warning-circle text-red-500 text-xl"></i>
+                    <div>
+                        <p class="text-xs text-red-800 font-bold">Standard Route</p>
+                        <p class="text-xs text-red-600">Heavy Traffic Detected</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Alternative Route -->
+            <div id="alt-route-info" class="hidden items-center justify-between p-3 bg-green-50 rounded-lg border border-green-200 shadow-sm shadow-green-100">
+                <div class="flex items-center gap-2">
+                    <i class="ph-fill ph-check-circle text-green-600 text-xl"></i>
+                    <div>
+                        <p class="text-xs text-green-800 font-bold">Alternative Route</p>
+                        <p class="text-xs text-green-600">Clear path recommended</p>
+                    </div>
+                </div>
+                <div class="text-right">
+                    <p id="alt-time" class="text-sm font-bold text-green-700">-- min</p>
+                    <p id="alt-dist" class="text-xs text-green-600">-- km</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="flex gap-2 mt-1">
+            <button id="btn-reset" class="flex-1 bg-slate-800 hover:bg-slate-700 text-white py-2.5 rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-md disabled:opacity-50 disabled:cursor-not-allowed">
+                <i class="ph-bold ph-arrows-counter-clockwise"></i> Reset Map
+            </button>
+        </div>
+    </div>
+
+    <!-- The Map Container -->
+    <div id="map"></div>
+
+    <script>
+        // --- State Variables ---
+        let startPoint = null;
+        let endPoint = null;
+        let startMarker = null;
+        let endMarker = null;
+        let routingControl = null;
+        let altRoutingControl = null;
+        let trafficLayers = L.layerGroup(); 
+        let routingTimeout = null; // Made global to properly cancel old timeouts
+
+        // --- DOM Elements ---
+        const startInput = document.getElementById('start-input');
+        const endInput = document.getElementById('end-input');
+        const btnSearch = document.getElementById('btn-search');
+        const routeDetails = document.getElementById('route-details');
+        const btnReset = document.getElementById('btn-reset');
+        const altTimeEl = document.getElementById('alt-time');
+        const altDistEl = document.getElementById('alt-dist');
+
+        // --- 1. Initialize Map ---
+        const map = L.map('map', { zoomControl: false }).setView([17.6599, 75.9064], 13);
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+            subdomains: 'abcd',
+            maxZoom: 19
+        }).addTo(map);
+
+        map.addLayer(trafficLayers);
+
+        // --- Helpers ---
+        function createCustomMarker(latlng, type) {
+            const iconHtml = type === 'start' 
+                ? '<i class="ph-fill ph-map-pin"></i>' 
+                : '<i class="ph-fill ph-flag-checkered"></i>';
+            const className = type === 'start' ? 'start-marker' : 'end-marker';
+            
+            const icon = L.divIcon({
+                html: `<div class="custom-marker w-8 h-8 ${className}">${iconHtml}</div>`,
+                className: '', 
+                iconSize: [32, 32],
+                iconAnchor: [16, 32] 
+            });
+            return L.marker(latlng, { icon: icon }).addTo(map);
+        }
+
+        function clearMapLayers() {
+            if (routingControl) {
+                map.removeControl(routingControl);
+                routingControl = null;
+            }
+            if (altRoutingControl) {
+                map.removeControl(altRoutingControl);
+                altRoutingControl = null;
+            }
+            if (startMarker) map.removeLayer(startMarker);
+            if (endMarker) map.removeLayer(endMarker);
+            trafficLayers.clearLayers();
+        }
+
+        // --- Geocoding Function ---
+        async function geocodeAddress(query) {
+            // 1. Try Nominatim
+            try {
+                const nomResponse = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`);
+                const nomData = await nomResponse.json();
+                if (nomData && nomData.length > 0) {
+                    return L.latLng(nomData[0].lat, nomData[0].lon);
+                }
+            } catch (e) {
+                console.warn("Nominatim fallback needed", e);
+            }
+
+            // 2. Fallback to Photon
+            try {
+                const center = map.getCenter();
+                const photonResponse = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=${center.lat}&lon=${center.lng}&limit=1`);
+                const photonData = await photonResponse.json();
+                if (photonData && photonData.features && photonData.features.length > 0) {
+                    const coords = photonData.features[0].geometry.coordinates;
+                    return L.latLng(coords[1], coords[0]);
+                }
+            } catch (error) {
+                console.error("Photon error:", error);
+            }
+            return null; 
+        }
+
+        // --- Event Listeners ---
+        map.on('click', function(e) {
+            if (!startPoint) {
+                startPoint = e.latlng;
+                startMarker = createCustomMarker(startPoint, 'start');
+                startInput.value = "Selected on Map";
+            } else if (!endPoint) {
+                endPoint = e.latlng;
+                endMarker = createCustomMarker(endPoint, 'end');
+                endInput.value = "Selected on Map";
+                calculateRoute();
+            }
+        });
+
+        btnSearch.addEventListener('click', async () => {
+            const startText = startInput.value.trim();
+            const endText = endInput.value.trim();
+
+            if (!startText || !endText) {
+                alert("Please enter both start and destination locations.");
+                return;
+            }
+
+            // Hide old route details immediately while searching
+            routeDetails.classList.remove('flex');
+            routeDetails.classList.add('hidden');
+            document.getElementById('alt-route-info').classList.remove('flex');
+            document.getElementById('alt-route-info').classList.add('hidden');
+
+            btnSearch.innerHTML = '<i class="ph-bold ph-spinner-gap animate-spin"></i> Calculating Route...';
+            btnSearch.disabled = true;
+
+            try {
+                if (startText !== "Selected on Map") {
+                    const startCoords = await geocodeAddress(startText);
+                    if (!startCoords) throw new Error(`Could not find start location: "${startText}".`);
+                    startPoint = startCoords;
+                }
+
+                if (endText !== "Selected on Map") {
+                    const endCoords = await geocodeAddress(endText);
+                    if (!endCoords) throw new Error(`Could not find destination: "${endText}".`);
+                    endPoint = endCoords;
+                }
+
+                clearMapLayers();
+                startMarker = createCustomMarker(startPoint, 'start');
+                endMarker = createCustomMarker(endPoint, 'end');
+                map.fitBounds(L.latLngBounds(startPoint, endPoint), { padding: [50, 50] });
+
+                calculateRoute();
+
+            } catch (error) {
+                alert(error.message);
+                btnSearch.innerHTML = '<i class="ph-bold ph-magnifying-glass"></i> Find Route';
+                btnSearch.disabled = false;
+            }
+        });
+
+        // --- Routing Logic ---
+        function calculateRoute() {
+            if (routingControl) map.removeControl(routingControl);
+            if (altRoutingControl) map.removeControl(altRoutingControl);
+            trafficLayers.clearLayers();
+            if (routingTimeout) clearTimeout(routingTimeout);
+
+            routingControl = L.Routing.control({
+                waypoints: [
+                    L.latLng(startPoint.lat, startPoint.lng),
+                    L.latLng(endPoint.lat, endPoint.lng)
+                ],
+                router: L.Routing.osrmv1({
+                    language: 'en',
+                    profile: 'driving'
+                }),
+                showAlternatives: false, 
+                fitSelectedRoutes: true,
+                createMarker: function() { return null; },
+                lineOptions: {
+                    styles: [
+                        {color: '#000', opacity: 0.8, weight: 8}, 
+                        {color: '#ef4444', opacity: 1, weight: 5} 
+                    ],
+                    extendToWaypoints: true,
+                    missingRouteTolerance: 0
+                }
+            }).addTo(map);
+
+            // Set the new global timeout
+            routingTimeout = setTimeout(() => {
+                const btn = document.getElementById('btn-search');
+                if (btn && btn.innerHTML.includes('Calculating')) {
+                    btn.innerHTML = '<i class="ph-bold ph-magnifying-glass"></i> Find Route';
+                    btn.disabled = false;
+                    alert("The routing server is taking too long. Please try again.");
+                    clearMapLayers();
+                }
+            }, 10000); 
+
+            routingControl.on('routesfound', function(e) {
+                clearTimeout(routingTimeout);
+                
+                const btnSearch = document.getElementById('btn-search');
+                btnSearch.innerHTML = '<i class="ph-bold ph-magnifying-glass"></i> Find Route';
+                btnSearch.disabled = false;
+
+                const routes = e.routes;
+                document.getElementById('search-panel').classList.add('hidden');
+                
+                if (routes.length > 0) {
+                    const mainRoute = routes[0];
+                    simulateTrafficOnRoute(mainRoute);
+                    
+                    routeDetails.classList.remove('hidden');
+                    routeDetails.classList.add('flex');
+                    
+                    // Add a small delay before generating the alternative route
+                    // This prevents the public server from blocking us for "spamming" multiple route requests at once
+                    setTimeout(() => {
+                        generateForcedAlternative(mainRoute);
+                    }, 800);
+                }
+            });
+
+            routingControl.on('routingerror', function(e) {
+                clearTimeout(routingTimeout);
+                const btnSearch = document.getElementById('btn-search');
+                btnSearch.innerHTML = '<i class="ph-bold ph-magnifying-glass"></i> Find Route';
+                btnSearch.disabled = false;
+
+                alert("Could not find a route between these two locations.");
+                clearMapLayers();
+                startPoint = null;
+                endPoint = null;
+                document.getElementById('search-panel').classList.remove('hidden');
+            });
+        }
+
+        // --- Traffic Simulation ---
+        function simulateTrafficOnRoute(route) {
+            const coords = route.coordinates;
+            
+            // Put exactly ONE prominent traffic jam right in the middle of the main route
+            // This guarantees it is on the section that the alternative route bypasses!
+            const startIndex = Math.floor(coords.length * 0.40);
+            const endIndex = Math.floor(coords.length * 0.60);
+            
+            if (startIndex >= coords.length - 1) return;
+            
+            const jamCoords = coords.slice(startIndex, endIndex + 1);
+            
+            // Draw a thick, dark red line exactly over the road segment
+            const trafficJamLine = L.polyline(jamCoords, {
+                color: '#7f1d1d', // Dark red traffic
+                weight: 10,
+                opacity: 1,
+                className: 'traffic-pulse' // Glowing warning effect
+            });
+
+            // Place a label right in the middle of the traffic jam
+            const midPoint = jamCoords[Math.floor(jamCoords.length / 2)];
+            const tooltipMarker = L.circleMarker([midPoint.lat, midPoint.lng], {
+                radius: 1, color: 'transparent', fillColor: 'transparent'
+            });
+
+            tooltipMarker.bindTooltip("Traffic Jam", {
+                permanent: true, 
+                direction: 'top',
+                className: 'bg-red-700 text-white font-bold border-none rounded shadow-md text-[10px] px-2 py-0.5'
+            });
+
+            trafficLayers.addLayer(trafficJamLine);
+            trafficLayers.addLayer(tooltipMarker);
+        }
+
+        // --- Forced Alternative Route ---
+        function generateForcedAlternative(mainRoute) {
+            const coords = mainRoute.coordinates;
+            const midIndex = Math.floor(coords.length / 2);
+            const midpoint = coords[midIndex];
+
+            // Get distance to scale the detour properly
+            const distanceKm = mainRoute.summary.totalDistance / 1000;
+            
+            // Increased the offset slightly so it physically forces the map engine 
+            // to pick a completely different adjacent street, avoiding the center traffic jam entirely.
+            const offsetMagnitude = Math.max(0.004, Math.min(0.008, distanceKm * 0.001)); 
+            
+            const offsetLat = midpoint.lat + (Math.random() > 0.5 ? offsetMagnitude : -offsetMagnitude);
+            const offsetLng = midpoint.lng + (Math.random() > 0.5 ? offsetMagnitude : -offsetMagnitude);
+            const detourPoint = L.latLng(offsetLat, offsetLng);
+
+            altRoutingControl = L.Routing.control({
+                waypoints: [
+                    L.latLng(startPoint.lat, startPoint.lng),
+                    detourPoint, 
+                    L.latLng(endPoint.lat, endPoint.lng)
+                ],
+                router: L.Routing.osrmv1({
+                    language: 'en',
+                    profile: 'driving'
+                }),
+                showAlternatives: false,
+                fitSelectedRoutes: false, 
+                createMarker: function() { return null; },
+                
+                lineOptions: {
+                    styles: [
+                        {color: '#000', opacity: 0.8, weight: 8}, 
+                        {color: '#10b981', opacity: 1, weight: 5} 
+                    ],
+                    extendToWaypoints: true,
+                    missingRouteTolerance: 0
+                }
+            }).addTo(map);
+
+            // Handle alternative route success
+            altRoutingControl.on('routesfound', function(e) {
+                if (e.routes && e.routes.length > 0) {
+                    const altRoute = e.routes[0];
+                    const altRouteInfo = document.getElementById('alt-route-info');
+                    
+                    const minutes = Math.round(altRoute.summary.totalTime / 60);
+                    const km = (altRoute.summary.totalDistance / 1000).toFixed(1);
+                    
+                    altTimeEl.innerText = `${minutes} min`;
+                    altDistEl.innerText = `${km} km`;
+                    
+                    altRouteInfo.classList.remove('hidden');
+                    altRouteInfo.classList.add('flex');
+                }
+            });
+            
+            // Handle if the alternative detour point is in an impossible location (like a river)
+            altRoutingControl.on('routingerror', function(e) {
+                console.warn("Could not calculate a shortcut for this specific route. Showing main route only.");
+            });
+        }
+
+        // --- Reset App ---
+        function resetMap() {
+            clearMapLayers();
+            startPoint = null;
+            endPoint = null;
+            startInput.value = '';
+            endInput.value = '';
+            routeDetails.classList.remove('flex');
+            routeDetails.classList.add('hidden');
+            document.getElementById('search-panel').classList.remove('hidden');
+            map.setView([17.6599, 75.9064], 13);
+        }
+
+        btnReset.addEventListener('click', resetMap);
+
+    </script>
+</body>
+</html>
